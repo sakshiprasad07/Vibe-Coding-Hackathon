@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>AI Accessibility Companion</title>
+
+  <style>
+    body {
+      margin:0; font-family:Inter,system-ui,Arial;
+      background:#f8fafc; color:#0f172a;
+    }
+    .container{ max-width:1000px; margin:auto; padding:20px; }
+    header{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}
+    .btn{padding:8px 12px;border-radius:6px;border:1px solid #ddd;background:white;cursor:pointer}
+    .btn-primary{background:#ec4899;color:white;border:0}
+    textarea{width:100%;min-height:100px;padding:10px;border-radius:6px;border:1px solid #ddd}
+    .panel{padding:16px;background:white;border-radius:10px;box-shadow:0 2px 5px rgba(0,0,0,0.05)}
+    .small{font-size:14px;color:#64748b}
+    html.large{font-size:20px}
+    html.dark{background:#0f172a;color:#e2e8f0}
+    html.dark .panel{background:#1e293b;color:#e2e8f0;border:1px solid #334155}
+    html.dark .btn{background:#334155;color:white;border:none}
+    html.dark textarea{background:#1e293b;color:white;border:1px solid #475569}
+  </style>
+</head>
+
+<body>
+
+  <div id="announce" aria-live="polite" style="position:absolute;left:-9999px;"></div>
+
+  <div class="container">
+
+    <header>
+      <h1>AI Accessibility Companion</h1>
+      <div style="display:flex;gap:10px;">
+        <button id="toggle-large" class="btn">Large text</button>
+        <button id="toggle-dark" class="btn">Dark mode</button>
+      </div>
+    </header>
+
+    <div class="panel">
+      <h2>Tools</h2>
+      <p class="small">Select any text on this page or type below.</p>
+
+      <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;">
+        <button id="read-btn" class="btn-primary">🔊 Read Text</button>
+        <button id="mic-btn" class="btn">🎤 Voice → Text</button>
+        <button id="simplify-btn" class="btn">✨ Simplify</button>
+        <button id="summarize-btn" class="btn">📌 Summarize</button>
+        <button id="start-reader" class="btn">📖 Reading Assistant</button>
+      </div>
+
+      <div style="margin-top:15px;">
+        <textarea id="input-box" placeholder="Select text on page OR type here..."></textarea>
+      </div>
+
+      <div style="margin-top:20px;display:grid;grid-template-columns:1fr 1fr;gap:20px;">
+        <div class="panel">
+          <h3>Simplified</h3>
+          <div id="simplified" class="small" style="min-height:80px;"></div>
+        </div>
+        <div class="panel">
+          <h3>Summary</h3>
+          <div id="summary" class="small" style="min-height:80px;"></div>
+        </div>
+      </div>
+
+      <div id="reader-panel" class="panel" style="margin-top:20px;display:none;">
+        <h3>Reading Assistant</h3>
+        <div id="current-sentence" style="margin:10px 0;min-height:50px;"></div>
+
+        <div style="display:flex;gap:10px;">
+          <button id="prev-s" class="btn">← Prev</button>
+          <button id="play-s" class="btn-primary">▶ Play</button>
+          <button id="next-s" class="btn">Next →</button>
+          <span id="sentence-count" class="small" style="margin-left:auto;"></span>
+        </div>
+      </div>
+
+    </div>
+
+  </div>
+
+<script>
+/* ======================= BASICS ======================= */
+
+const inputBox = document.getElementById("input-box");
+const simplifiedBox = document.getElementById("simplified");
+const summaryBox = document.getElementById("summary");
+const announce = msg => document.getElementById("announce").textContent = msg;
+
+/* ======================= DARK & LARGE TEXT ======================= */
+
+document.getElementById("toggle-large").onclick = () => {
+  document.documentElement.classList.toggle("large");
+};
+
+document.getElementById("toggle-dark").onclick = () => {
+  document.documentElement.classList.toggle("dark");
+};
+
+/* ======================= TEXT SELECTION ======================= */
+
+document.addEventListener("selectionchange", () => {
+  const txt = window.getSelection().toString().trim();
+  if (txt.length > 0) inputBox.value = txt;
+});
+
+/* ======================= TTS ======================= */
+
+async function speakText(text) {
+  if (!text) return alert("No text");
+
+  // try server first
+  try {
+    const resp = await fetch("http://127.0.0.1:4000/tts", {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({ text })
+    });
+
+    if (resp.status === 200) {
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.play();
+      return;
+    }
+  } catch (e){}
+
+  // fallback: browser
+  if ("speechSynthesis" in window) {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "en-IN";
+    speechSynthesis.speak(u);
+  }
+}
+
+document.getElementById("read-btn").onclick = () => {
+  speakText(inputBox.value);
+};
+
+/* ======================= STT ======================= */
+
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = SpeechRec ? new SpeechRec() : null;
+
+if (rec){
+  rec.lang = "en-IN";
+  rec.onresult = e => {
+    inputBox.value = e.results[0][0].transcript;
+    announce("Voice converted to text");
+  };
+}
+
+document.getElementById("mic-btn").onclick = async () => {
+  if (rec){
+    rec.start();
+    return;
+  }
+
+  // fallback server STT here if needed
+  alert("Browser STT not supported.");
+};
+
+/* ======================= SIMPLIFY ======================= */
+
+document.getElementById("simplify-btn").onclick = async () => {
+  const text = inputBox.value.trim();
+  if (!text) return alert("No text");
+
+  simplifiedBox.textContent = "Processing...";
+
+  try {
+    const res = await fetch("http://127.0.0.1:4000/simplify", {
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({text})
+    });
+
+    const data = await res.json();
+    simplifiedBox.textContent = data.simplified || "(no result)";
+  } catch {
+    simplifiedBox.textContent = "(Simplify failed)";
+  }
+};
+
+/* ======================= SUMMARIZE ======================= */
+
+document.getElementById("summarize-btn").onclick = async () => {
+  const text = inputBox.value.trim();
+  if (!text) return alert("No text");
+
+  summaryBox.textContent = "Processing...";
+
+  try {
+    const res = await fetch("http://127.0.0.1:4000/summarize", {
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({text})
+    });
+
+    const data = await res.json();
+    summaryBox.textContent = data.summary || "(no result)";
+  } catch {
+    summaryBox.textContent = "(Summarize failed)";
+  }
+};
+
+/* ======================= READING ASSISTANT ======================= */
+
+let sentences = [];
+let idx = 0;
+
+function splitSentences(t){
+  return t.match(/[^.!?]+[.!?]?/g) || [t];
+}
+
+document.getElementById("start-reader").onclick = () => {
+  const text = inputBox.value.trim();
+  if (!text) return alert("No text");
+
+  sentences = splitSentences(text);
+  idx = 0;
+
+  document.getElementById("reader-panel").style.display = "block";
+  showSentence();
+};
+
+function showSentence(){
+  document.getElementById("current-sentence").textContent = sentences[idx];
+  document.getElementById("sentence-count").textContent =
+    (idx+1) + " / " + sentences.length;
+}
+
+document.getElementById("next-s").onclick = () => {
+  if (idx < sentences.length-1) idx++;
+  showSentence();
+};
+
+document.getElementById("prev-s").onclick = () => {
+  if (idx > 0) idx--;
+  showSentence();
+};
+
+document.getElementById("play-s").onclick = () => speakText(sentences[idx]);
+
+</script>
+
+</body>
+</html>
